@@ -1,0 +1,11 @@
+.error {
+    color: red;
+}
+
+.first {
+    columns: green;
+}
+
+.hidden {
+    visibility: hidden;
+}

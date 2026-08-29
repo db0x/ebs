@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   preserveAspectRatio="xMidYMid meet"
+   focusable="false"
+   role="img"
+   aria-hidden="true"
+   viewBox="0 0 24 24"
+   version="1.1"
+   id="svg6029"
+   sodipodi:docname="battery-plus.svg"
+   inkscape:version="1.2.2 (1:1.2.2+202212051552+b0a8486541)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs6033" />
+  <sodipodi:namedview
+     id="namedview6031"
+     pagecolor="#ffffff"
+     bordercolor="#666666"
+     borderopacity="1.0"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     showgrid="false"
+     inkscape:zoom="43.875"
+     inkscape:cx="7.8062678"
+     inkscape:cy="12"
+     inkscape:window-width="2560"
+     inkscape:window-height="1372"
+     inkscape:window-x="0"
+     inkscape:window-y="36"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg6029" />
+  <path
+     style="fill:#00ff00;fill-opacity:1"
+     d="m 20,17.995151 v 2 h -3 v 3 h -2 v -3 h -3 v -2 h 3 v -3 h 2 v 3 z"
+     id="path8338" />
+  <path
+     style="fill:#dfdfdf;fill-opacity:1"
+     d="M 11.54,22.995151 H 5.33 c -0.73,0 -1.33,-0.6 -1.33,-1.33 V 6.3251506 c 0,-0.73 0.6,-1.33 1.33,-1.33 H 7 v -2 h 6 v 2 h 1.67 c 0.73,0 1.33,0.6 1.33,1.33 v 6.6700004 c -0.7,0 -1.37,0.13 -2,0.35 V 6.9951506 H 6 V 20.995151 h 4.35 c 0.26,0.75 0.65,1.42 1.19,2"
+     id="path6025" />
+</svg>

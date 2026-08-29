@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   preserveAspectRatio="xMidYMid meet"
+   focusable="false"
+   role="img"
+   aria-hidden="true"
+   viewBox="0 0 24 24"
+   version="1.1"
+   id="svg6"
+   sodipodi:docname="export.svg"
+   inkscape:version="1.2.2 (b0a8486541, 2022-12-01)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs10" />
+  <sodipodi:namedview
+     id="namedview8"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     showgrid="false"
+     inkscape:zoom="42.791667"
+     inkscape:cx="11.602726"
+     inkscape:cy="12"
+     inkscape:window-width="2560"
+     inkscape:window-height="1367"
+     inkscape:window-x="0"
+     inkscape:window-y="36"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg6" />
+  <g
+     id="g8443">
+    <path
+       style="fill:#00ff00;fill-opacity:1"
+       d="m 15.190755,17.406109 4,-4 v 3 h 4 v 2 h -4 v 3 z"
+       id="path1708" />
+    <path
+       style="fill:#dfdfdf;fill-opacity:1"
+       d="m 11.770755,19.526109 -1.18,-4.48 -0.9000001,1.36 2.0800001,3.12"
+       id="path1706" />
+    <path
+       style="fill:#dfdfdf;fill-opacity:1"
+       d="m 8.4907549,16.406109 -0.9,-1.35 -1.18,4.48 2.08,-3.13"
+       id="path1704" />
+    <path
+       style="fill:#dfdfdf;fill-opacity:1"
+       d="m 14.860755,23.406109 h -2.07 l -0.24,-0.9 -3.4600001,-5.2 -3.47,5.2 -0.23,0.9 h -2.07 l 2.87,-11 h 2.09 l -0.36,1.35 1.17,1.75 1.1600001,-1.75 -0.3500001,-1.35 h 2.0700001 l 2.89,11"
+       id="path1702" />
+    <path
+       style="fill:#dfdfdf;fill-opacity:1"
+       d="m 15.690755,9.4061088 h -4.5 l -0.8,-3 H 7.7907549 l -0.79,3 h -4.53 l -1.28,2.5500002 1.79,0.89 0.71,-1.44 H 14.470755 l 0.72,1.45 1.79,-0.89 -1.29,-2.5600002"
+       id="path1700" />
+    <path
+       style="fill:#dfdfdf;fill-opacity:1"
+       d="m 5.3707549,6.8561088 -1.78,-0.9 1.26,-2.55 h 8.4700001 l 1.27,2.55 -1.78,0.89 -0.72,-1.44 H 6.0907549 l -0.72,1.45"
+       id="path2" />
+  </g>
+</svg>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.ebs" path="/org/gnome/shell/extensions/ebs/">
+    <key name="api-url" type="s">
+      <default>''</default>
+      <summary>Basis-URL des ebs-Backends</summary>
+      <description>
+        Basis-URL des ebs-Spring-Boot-Backends, z. B. http://localhost:8888/.
+        Von dieser Adresse werden der Status (GET), das Status-SVG (GET image)
+        und die Wallbox-Aktionen (POST wallbox/start bzw. wallbox/stop)
+        abgeleitet. Ist der Wert leer, ruft die Erweiterung nichts ab.
+      </description>
+    </key>
+
+    <key name="show-solar-strings" type="b">
+      <default>true</default>
+      <summary>Einzelwerte der PV-Strings anzeigen</summary>
+      <description>
+        Zeigt im Menü zusätzlich zur Gesamterzeugung die beiden Einzelstrings
+        SOLAR_A und SOLAR_B. Nur sinnvoll bei einer auf zwei Strings
+        verteilten Anlage; bei einer einzelnen Ausrichtung abschalten.
+      </description>
+    </key>
+
+    <key name="solar-a-label" type="s">
+      <default>'Nordseite'</default>
+      <summary>Bezeichnung für SOLAR_A</summary>
+      <description>
+        Im Menü verwendete Bezeichnung des ersten PV-Strings (SOLAR_A),
+        z. B. "Nordseite" oder "Garage".
+      </description>
+    </key>
+
+    <key name="solar-b-label" type="s">
+      <default>'Südseite'</default>
+      <summary>Bezeichnung für SOLAR_B</summary>
+      <description>
+        Im Menü verwendete Bezeichnung des zweiten PV-Strings (SOLAR_B),
+        z. B. "Südseite" oder "Carport".
+      </description>
+    </key>
+
+    <key name="show-wallbox" type="b">
+      <default>true</default>
+      <summary>Wallbox anzeigen</summary>
+      <description>
+        Zeigt den Wallbox-Status und die Buttons zum Starten und Beenden des
+        Ladevorgangs im Menü sowie das Wallbox-Symbol in der Leiste. Ohne
+        Wallbox abschalten.
+      </description>
+    </key>
+  </schema>
+</schemalist>

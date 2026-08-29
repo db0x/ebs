@@ -1,0 +1,51 @@
+# Baut und startet das Backend - lokal wie auf dem Server derselbe Befehl.
+# Setzt einen abgeschlossenen Maven-Build voraus, das Dockerfile holt sich das
+# Jar aus target/:
+#
+#   mvn clean package
+#   docker compose up -d --build --wait
+#
+# Konfiguriert wird ueber eine .env-Datei daneben (siehe .env.example) oder
+# ueber Umgebungsvariablen des aufrufenden Shells - letztere gewinnen.
+# version wird von Compose v2 ignoriert (mit Hinweis), ist fuer das auf dem
+# Server laufende Compose v1 aber noetig: ohne den Schluessel liest v1 die
+# Datei im laengst abgeloesten Format 1 und scheitert an "services".
+version: "3.8"
+
+services:
+  ebs:
+    build:
+      context: .
+      args:
+        # Wo das gebaute Jar im Build-Context liegt. Der Default deckt beide
+        # Wege ab: lokal legt "mvn package" target/ebs-<version>.jar an, die
+        # Jenkins-Pipeline scp't ihr Jar flach als target/ebs.jar daneben - die
+        # Wildcard direkt hinter "ebs" passt auf beides. Ein Bindestrich davor
+        # wuerde den Pipeline-Fall ausschliessen. Liegt das Jar ausnahmsweise
+        # woanders, laesst sich das per JAR_FILE in der .env umstellen.
+        JAR_FILE: ${JAR_FILE:-target/ebs*.jar}
+    image: ebs:latest
+    container_name: ebs
+    restart: unless-stopped
+    ports:
+      # Host-Port frei waehlbar (der Server veroeffentlicht z.B. auf 9999),
+      # im Container bleibt es immer 8888.
+      - "${EBS_PORT:-8888}:8888"
+    environment:
+      # Basis-URL der Enpal-Monitoring-Seite im LAN. Spring bindet EBS_SOURCE
+      # auf ebs.source und ueberschreibt damit den Wert aus application.yml.
+      # Nur der Host, ohne Pfad - /deviceMessages und /wallbox haengt das
+      # Backend selbst an.
+      EBS_SOURCE: ${EBS_SOURCE:?EBS_SOURCE ist nicht gesetzt - .env anlegen (siehe .env.example)}
+    healthcheck:
+      # Macht "docker compose up --wait" aussagekraeftig: der Deploy gilt erst
+      # als erfolgreich, wenn das Backend wirklich antwortet. Ist die
+      # Enpal-Seite nicht erreichbar, liefert / trotzdem 200 (mit leeren
+      # Werten) - der Container ist dann zu Recht healthy, nur ohne Daten.
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8888/"]
+      interval: 30s
+      timeout: 15s
+      # Der erste Aufruf muss die headless-Chrome-Session aufbauen und die
+      # Blazor-Seite laden - das dauert deutlich laenger als jeder spaetere.
+      start_period: 120s
+      retries: 3

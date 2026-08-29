@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: ebs
+  output:
+    ansi:
+      enabled: ALWAYS
+server:
+  port: 8888
+logging:
+  level:
+    # Selenium warns on every CDP handshake that it has no bundled DevTools
+    # implementation matching the installed Chrome. We never use CDP - only
+    # plain WebDriver calls - so the missing implementation is irrelevant and
+    # the warning would just repeat on every new session.
+    org.openqa.selenium.devtools.CdpVersionFinder: ERROR
+    org.openqa.selenium.chromium.ChromiumDriver: ERROR
+ebs:
+  source: http://localhost

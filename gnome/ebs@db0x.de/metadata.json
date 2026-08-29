@@ -1,0 +1,14 @@
+{
+    "name": "enpal.brain.snail",
+    "version": "0.1.1",
+    "description": "enpal.brain.snail",
+    "uuid": "ebs@db0x.de",
+    "shell-version": [
+        "42",
+        "43",
+        "44",
+        "45",
+        "46"
+    ],
+    "settings-schema": "org.gnome.shell.extensions.ebs"
+}
