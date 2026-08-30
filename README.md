@@ -1,9 +1,37 @@
-# ebs — enpal.brain.snail
+```
+                     __  __            _                      _ __
+ ___ ___  ___  ___ _/ / / /  _______ _(_)__    ___ ___  ___ _(_) /
+/ -_) _ \/ _ \/ _ `/ / / _ \/ __/ _ `/ / _ \_ (_-</ _ \/ _ `/ / /
+\__/_//_/ .__/\_,_/_(_)_.__/_/  \_,_/_/_//_(_)___/_//_/\_,_/_/_/
+       /_/ 
+```
 
 `ebs` macht die Live-Werte einer Enpal-Photovoltaik-Anlage (Solar, Hausakku,
 Netzbezug/-einspeisung, Wallbox) in der GNOME-Shell-Leiste sichtbar — und
 erlaubt es, den Ladevorgang der Wallbox von dort aus zu starten und zu
 beenden.
+
+## Voraussetzungen
+
+> **Wichtig:** `ebs` liest die Werte nicht aus einer offiziellen API, sondern
+> aus der Weboberfläche der Enpal-Monitoring-Software. Es funktioniert deshalb
+> nur mit einer **Enpal-PV-Anlage** und deren Monitoring-Software
+> **„Solar“ in Release 8.51.x**, erreichbar im eigenen LAN.
+
+Ohne diese Kombination ist das Projekt nicht nutzbar:
+
+* **Andere Hersteller** (SolarEdge, Fronius, SMA, Huawei …) liefern eine
+  völlig andere Oberfläche — weder die Seitenstruktur noch die Sensor-Keys
+  passen.
+* **Andere Releases der Enpal-Software** können funktionieren, sind aber
+  ungetestet. Das Backend hängt an konkreten Details der Seite: den Pfaden
+  `/deviceMessages` und `/wallbox`, dem Blazor-/SignalR-Aufbau, den Filtern
+  „unsupported“/„internal“ sowie den Roh-Keys der Sensoren (siehe
+  [Sensoren](#sensoren)). Ändert Enpal daran etwas, bleiben die Werte leer,
+  bis das Mapping nachgezogen ist.
+
+Die Release-Nummer steht in der Monitoring-Oberfläche selbst. Zusätzlich
+gebraucht werden:
 
 Das Projekt besteht aus zwei Teilen:
 
@@ -26,7 +54,7 @@ einfaches HTTP-GET liefert deshalb nur eine leere Hülle. Das Backend hält
 stattdessen dauerhaft **einen headless-Chrome-Tab** (Selenium) auf der Seite
 offen, schaltet dort einmalig die Filter „unsupported“/„internal“ für Inverter
 und Batterie frei und liest bei jedem Aufruf den aktuellen DOM-Stand über
-jsoup aus.
+jsoup aus (`BrainSnailPage`).
 
 Wichtige Details:
 
@@ -43,6 +71,25 @@ Wichtige Details:
   Hilfsprozesse ein; der ChromeDriver ist im Image passend zur Chrome-Version
   fixiert, damit der Selenium Manager zur Laufzeit gar nicht erst startet.
   Beides gegen Zombie-Prozesse bei monatelanger Laufzeit.
+
+### Fachlicher Schnitt
+
+Der Code ist nach den drei Fachlichkeiten geschnitten, dazu eine geteilte
+technische Schicht — denn Sensorwerte *und* Wallbox-Status stehen in derselben
+Tabelle, also teilen sich die Domänen einen Browser-Tab statt jeweils einen
+eigenen zu öffnen:
+
+| Package | Inhalt |
+|---------|--------|
+| `sensor` | Sensor-Enum/-Werte, Ableitung des Batterie-Status, `GET /` |
+| `wallbox` | Connector-Status lesen, Laden starten/stoppen, `POST /wallbox/*` |
+| `image` | Rendern von `status.svg` aus den aktuellen Werten, `GET /image` |
+| `brainsnail` | geteilte Enpal-Anbindung: headless-Chrome-Session, DOM-Snapshot |
+| `config` | Quell-URL, MVC-Konfiguration, LAN-Beschränkung |
+
+`brainsnail.BrainSnailPage` gibt einen Snapshot für ~1 s unverändert heraus,
+damit ein Client-Request, den mehrere Domänen bedienen, das DOM nicht doppelt
+liest und parst.
 
 ### Sensoren
 
@@ -85,7 +132,7 @@ des Fahrzeugs ändern. `GET` bleibt offen.
 server:
   port: 8888
 ebs:
-  source: http://localhost                  # Basis-URL der Enpal-Seite im LAN
+  source: http://192.168.0.48                  # Basis-URL der Enpal-Seite im LAN
 ```
 
 Überschreibbar per `--ebs.source=…` bzw. `EBS_SOURCE`. Konfiguriert wird nur
@@ -103,7 +150,7 @@ docker compose up -d --build         # holt das Jar aus target/
 direkt in der Datei, per `.env` daneben oder beim Start:
 
 ```bash
-EBS_SOURCE=http://localhost docker compose up -d
+EBS_SOURCE=http://192.168.0.48 docker compose up -d
 ```
 
 Ohne Compose geht es genauso zu Fuß:
@@ -111,7 +158,7 @@ Ohne Compose geht es genauso zu Fuß:
 ```bash
 docker build -t ebs .
 docker run -d --name ebs -p 8888:8888 --restart unless-stopped \
-  -e EBS_SOURCE=http://localhost ebs
+  -e EBS_SOURCE=http://192.168.0.48 ebs
 ```
 
 Lokal ohne Container geht auch `mvn spring-boot:run` — dann muss Chrome
@@ -130,6 +177,46 @@ cp .env.example .env      # EBS_SOURCE und EBS_PORT anpassen
 statt den Container mit falscher Adresse zu starten. Variablen aus der
 aufrufenden Shell haben Vorrang vor der `.env`. Die `.env` selbst ist
 `.gitignore`d, sie gehört auf den jeweiligen Rechner, nicht ins Repository.
+
+### Deployment auf den Server
+
+Auf dem Server liegen in einem Verzeichnis:
+
+| Datei | Herkunft |
+|-------|----------|
+| `Dockerfile`, `docker-compose.yml`, `deploy.sh` | aus dem Repository, bei jeder Änderung mit ausrollen |
+| `.env` | einmalig auf dem Server angelegt, siehe oben |
+| `target/ebs-<version>.jar` | Ergebnis des Maven-Builds |
+
+Liefert die Pipeline das Jar an anderer Stelle ab, muss der `cp`-Schritt nicht
+nachgezogen werden — stattdessen `JAR_FILE` in der `.env` setzen, z. B.
+`JAR_FILE=ebs.jar` für ein Jar direkt im Verzeichnis.
+
+Der Deploy ist dann ein einziger Aufruf:
+
+```bash
+ssh -i /root/.ssh/id_rsa "$REMOTE_USER@$HOST_IP" 'cd /home/tschwerdt/ebs && ./deploy.sh'
+```
+
+`deploy.sh` liegt im Repository und gehört mit auf den Server. Es baut zuerst
+und tauscht den Container erst danach — der alte läuft während des Builds
+weiter, und ein fehlgeschlagener Build lässt ihn unangetastet. Danach wartet
+das Skript auf den Healthcheck (Standard: 300 s, per `HEALTH_TIMEOUT`
+anpassbar); kommt das Backend nicht hoch, gibt es die letzten Logzeilen aus
+und endet mit Exit-Code 1, der Deploy schlägt also sichtbar fehl. Zum Schluss
+werden nur die verwaisten `ebs`-Images abgeräumt — das Label im Dockerfile
+sorgt dafür, dass fremde Images auf dem Server unberührt bleiben.
+
+Das Skript ist POSIX-sh und kommt sowohl mit `docker compose` (v2) als auch
+mit dem älteren `docker-compose` (v1) zurecht; entsprechend trägt
+`docker-compose.yml` einen `version`-Schlüssel, den v2 zwar mit einem Hinweis
+ignoriert, ohne den v1 die Datei aber gar nicht erst lesen kann.
+
+Wurde der Container früher von Hand gestartet (`docker run --name ebs …`),
+trägt er keine Compose-Labels: Compose erkennt ihn nicht als seinen eigenen,
+will einen neuen anlegen und scheitert am belegten Namen. `deploy.sh` räumt
+so einen verwaisten Container vor dem Build einmalig weg; von Compose selbst
+verwaltete Container bleiben unangetastet.
 
 ## Frontend (GNOME-Shell-Extension)
 
