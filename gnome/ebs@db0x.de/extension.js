@@ -9,12 +9,22 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as Slider from 'resource:///org/gnome/shell/ui/slider.js';
 
 const Mainloop = imports.mainloop;
 const NO_URL_TEXT = '[keine Backend-URL konfiguriert]';
 const NO_DATA_TEXT = 'no data';
 const SOLAR_A_FALLBACK = 'String A';
 const SOLAR_B_FALLBACK = 'String B';
+
+// Grenzen des Akkuwächters; identisch zu denen, die das Backend annimmt.
+const CHARGE_GUARD_MIN_PERCENT = 10;
+const CHARGE_GUARD_MAX_PERCENT = 90;
+const CHARGE_GUARD_DEFAULT_PERCENT = 40;
+
+// Beim Ziehen feuert der Slider laufend; erst kurz nach der letzten Änderung
+// geht ein einzelnes POST ans Backend.
+const CHARGE_GUARD_PUSH_DELAY_MS = 400;
 
 let session = new Soup.Session();
 
@@ -49,6 +59,22 @@ function formatPowerValueDay(value) {
     return `${value}${unit}`;
 }
 
+// Der Slider rechnet in 0..1, die Schwelle in Prozent.
+function sliderValueFromPercent(percent) {
+    return (percent - CHARGE_GUARD_MIN_PERCENT) / (CHARGE_GUARD_MAX_PERCENT - CHARGE_GUARD_MIN_PERCENT);
+}
+
+function percentFromSliderValue(value) {
+    const span = CHARGE_GUARD_MAX_PERCENT - CHARGE_GUARD_MIN_PERCENT;
+    return Math.round(CHARGE_GUARD_MIN_PERCENT + value * span);
+}
+
+function clampPercent(percent) {
+    if (!Number.isFinite(percent))
+        return CHARGE_GUARD_DEFAULT_PERCENT;
+    return Math.min(CHARGE_GUARD_MAX_PERCENT, Math.max(CHARGE_GUARD_MIN_PERCENT, Math.round(percent)));
+}
+
 const WALLBOX_STATUS_LABELS = {
     'Available': 'kein Fahrzeug angeschlossen',
     'Preparing': 'Fahrzeug angeschlossen, Start folgt',
@@ -69,6 +95,42 @@ function formatWallboxStatus(status) {
 // Fahrzeug ist angeschlossen, lädt aber (noch) nicht und könnte gestartet werden.
 // SuspendedEV ausgenommen: das pausiert vom Fahrzeug selbst (idR voll geladen).
 const WALLBOX_CAR_CONNECTED_NOT_CHARGING_STATUSES = ['Preparing', 'SuspendedEVSE', 'Finishing'];
+
+// Ein PopupSwitchMenuItem schließt beim Klick sonst das Menü - hier wäre
+// direkt danach der Regler darunter nicht mehr erreichbar, also bleibt das
+// Menü offen und es wird nur umgeschaltet.
+const ChargeGuardSwitchItem = GObject.registerClass(
+class ChargeGuardSwitchItem extends PopupMenu.PopupSwitchMenuItem {
+
+    activate(_event) {
+        this.toggle();
+    }
+});
+
+// Eigene Zeile für die Schwelle des Akkuwächters: nicht aktivierbar (ein
+// Klick soll das Menü nicht schließen), Tastendrücke gehen an den Slider,
+// damit er sich auch mit den Pfeiltasten bedienen lässt.
+const ChargeGuardLevelItem = GObject.registerClass(
+class ChargeGuardLevelItem extends PopupMenu.PopupBaseMenuItem {
+
+    _init() {
+        super._init({ activate: false });
+
+        this.valueLabel = createLabel('');
+        // Feste Mindestbreite, sonst wandert der Slider beim Ziehen mit der
+        // Textbreite hin und her.
+        this.valueLabel.set_style('min-width: 8em;');
+        this.add_child(this.valueLabel);
+
+        this.slider = new Slider.Slider(0);
+        this.slider.x_expand = true;
+        this.add_child(this.slider);
+    }
+
+    vfunc_key_press_event(event) {
+        return this.slider.vfunc_key_press_event(event);
+    }
+});
 
 // Ohne Backend-URL oder ohne Daten vom Backend hat das Menü keine sinnvollen
 // Inhalte. Ein Klick öffnet dann direkt die Einstellungen, statt das leere
@@ -128,6 +190,15 @@ export default class Ebs extends Extension {
         this._indicator = new EbsIndicator(this);
         this._menuStatus = false;
 
+        // Der Akkuwächter lebt im Backend und ist dort absichtlich nicht
+        // persistent; das Menü spiegelt nur dessen Zustand, deshalb gibt es
+        // dafür keinen GSettings-Schlüssel.
+        this._chargeGuardEnabled = false;
+        this._chargeGuardPercent = CHARGE_GUARD_DEFAULT_PERCENT;
+        this._chargeGuardPending = false;   // eigene Änderung noch nicht bestätigt
+        this._chargeGuardApplying = false;  // Backend-Zustand wird gerade gesetzt
+        this._chargeGuardPushId = null;
+
         this._initIcons();
         const wrapper = this._buildPanelIcons();
         this._createMenuItems();
@@ -166,6 +237,10 @@ export default class Ebs extends Extension {
             GLib.Source.remove(this._pollTimeoutId);
             this._pollTimeoutId = null;
         }
+        if (this._chargeGuardPushId) {
+            GLib.Source.remove(this._chargeGuardPushId);
+            this._chargeGuardPushId = null;
+        }
         for (const id of this._settingsChangedIds ?? [])
             this._settings?.disconnect(id);
         this._settingsChangedIds = null;
@@ -192,8 +267,11 @@ export default class Ebs extends Extension {
         this.menuItemProductionA.visible = this._showSolarStrings;
         this.menuItemProductionB.visible = this._showSolarStrings;
 
+        this.menuItemWallboxSeparator.visible = this._showWallbox;
         this.menuItemWallbox.visible = this._showWallbox;
         this.menuItemWallboxActions.visible = this._showWallbox;
+        this.menuItemChargeGuard.visible = this._showWallbox;
+        this.menuItemChargeGuardLevel.visible = this._showWallbox;
         if (!this._showWallbox)
             this._iconWallbox.hide();
     }
@@ -350,6 +428,9 @@ export default class Ebs extends Extension {
         this.menuItemBattery.insert_child_at_index(createIcon(this.icons.battery, 18, 'popup-menu-icon'), 0);
         menu.addMenuItem(this.menuItemBattery);
 
+        this.menuItemWallboxSeparator = new PopupMenu.PopupSeparatorMenuItem();
+        menu.addMenuItem(this.menuItemWallboxSeparator);
+
         this.menuItemWallbox = new PopupMenu.PopupMenuItem('');
         this.menuItemWallbox.insert_child_at_index(createIcon(this.icons.wallbox, 18, 'popup-menu-icon'), 0);
         menu.addMenuItem(this.menuItemWallbox);
@@ -377,6 +458,149 @@ export default class Ebs extends Extension {
 
         this.buttonStartCharging.connect('clicked', () => this._triggerWallboxAction('start', this.buttonStartCharging));
         this.buttonStopCharging.connect('clicked', () => this._triggerWallboxAction('stop', this.buttonStopCharging));
+
+        this._createChargeGuardItems(menu);
+    }
+
+    /**
+     * Schalter und Schwelle des Akkuwächters: beendet einen laufenden
+     * Ladevorgang, sobald der Hausakku unter die eingestellte Marke fällt.
+     * Geprüft wird im Backend, hier wird nur ein- bzw. umgestellt.
+     */
+    _createChargeGuardItems(menu) {
+        this.menuItemChargeGuard = new ChargeGuardSwitchItem(
+            'Laden bei geringem Akkustand beenden', this._chargeGuardEnabled);
+        menu.addMenuItem(this.menuItemChargeGuard);
+
+        this.menuItemChargeGuardLevel = new ChargeGuardLevelItem();
+        this.menuItemChargeGuardLevel.slider.value = sliderValueFromPercent(this._chargeGuardPercent);
+        menu.addMenuItem(this.menuItemChargeGuardLevel);
+
+        // setToggleState() feuert kein 'toggled', das Übernehmen des
+        // Backend-Zustands löst hier also kein POST aus.
+        this.menuItemChargeGuard.connect('toggled', (_item, state) => {
+            this._chargeGuardEnabled = state;
+            this._applyChargeGuardSensitivity();
+            this._scheduleChargeGuardPush();
+        });
+
+        this.menuItemChargeGuardLevel.slider.connect('notify::value', () => {
+            this._chargeGuardPercent = percentFromSliderValue(this.menuItemChargeGuardLevel.slider.value);
+            this._updateChargeGuardLabel();
+            if (!this._chargeGuardApplying)
+                this._scheduleChargeGuardPush();
+        });
+
+        this._updateChargeGuardLabel();
+        this._applyChargeGuardSensitivity();
+    }
+
+    _updateChargeGuardLabel() {
+        this.menuItemChargeGuardLevel.valueLabel.set_text(`Schwelle: ${this._chargeGuardPercent} %`);
+    }
+
+    // Die Schwelle ist nur einstellbar, solange der Wächter überhaupt läuft.
+    _applyChargeGuardSensitivity() {
+        const enabled = this._chargeGuardEnabled;
+        this.menuItemChargeGuardLevel.setSensitive(enabled);
+        this.menuItemChargeGuardLevel.slider.reactive = enabled;
+        this.menuItemChargeGuardLevel.slider.can_focus = enabled;
+        this.menuItemChargeGuardLevel.opacity = enabled ? 255 : 100;
+    }
+
+    /**
+     * Übernimmt den vom Backend gemeldeten Zustand - außer es liegt gerade
+     * eine eigene, noch nicht bestätigte Änderung an, die sonst von einer
+     * älteren Antwort wieder überschrieben würde.
+     */
+    _applyChargeGuard(json) {
+        if (this._chargeGuardPending || this._chargeGuardPushId)
+            return;
+
+        this._chargeGuardEnabled = !!json.enabled;
+        this._chargeGuardPercent = clampPercent(json.thresholdPercent);
+
+        this._chargeGuardApplying = true;
+        try {
+            this.menuItemChargeGuard.setToggleState(this._chargeGuardEnabled);
+            this.menuItemChargeGuardLevel.slider.value = sliderValueFromPercent(this._chargeGuardPercent);
+        } finally {
+            this._chargeGuardApplying = false;
+        }
+
+        this._updateChargeGuardLabel();
+        this._applyChargeGuardSensitivity();
+    }
+
+    // Beim Ziehen des Sliders sammelt der Timer die vielen Zwischenwerte ein
+    // und schickt nur den letzten.
+    _scheduleChargeGuardPush() {
+        this._chargeGuardPending = true;
+        if (this._chargeGuardPushId)
+            GLib.Source.remove(this._chargeGuardPushId);
+
+        this._chargeGuardPushId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CHARGE_GUARD_PUSH_DELAY_MS, () => {
+            this._chargeGuardPushId = null;
+            this._pushChargeGuard();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _pushChargeGuard() {
+        const url = this._endpoint('wallbox/charge-guard');
+        if (!url) {
+            this._chargeGuardPending = false;
+            return;
+        }
+
+        const request = Soup.Message.new('POST', url);
+        const payload = JSON.stringify({
+            enabled: this._chargeGuardEnabled,
+            thresholdPercent: this._chargeGuardPercent,
+        });
+        request.set_request_body_from_bytes('application/json',
+            new GLib.Bytes(new TextEncoder().encode(payload)));
+
+        session.send_and_read_async(request, GLib.PRIORITY_DEFAULT, null, (session, result) => {
+            this._chargeGuardPending = false;
+            try {
+                session.send_and_read_finish(result);
+                if (request.get_status() >= 400)
+                    logError(new Error(`charge guard update failed: HTTP ${request.get_status()}`));
+            } catch (e) {
+                logError(e);
+            }
+        });
+    }
+
+    /**
+     * Schalter und Schwelle sind nur im offenen Menü zu sehen - und nur dann
+     * muss der Zustand des Backends nachgezogen werden (etwa nachdem es neu
+     * gestartet ist und wieder auf den Vorgaben steht).
+     */
+    updateChargeGuardIfOpen() {
+        if (!this._menuStatus || !this._showWallbox) return;
+        if (this._chargeGuardPending || this._chargeGuardPushId) return;
+
+        const url = this._endpoint('wallbox/charge-guard');
+        if (!url) return;
+
+        const request = Soup.Message.new('GET', url);
+        session.send_and_read_async(request, GLib.PRIORITY_DEFAULT, null, (session, result) => {
+            if (!this._indicator)
+                return;
+            try {
+                const bytes = session.send_and_read_finish(result);
+                // Ein Backend ohne diesen Endpunkt (ältere Version) antwortet
+                // mit 404; dann bleibt die Anzeige einfach auf den Vorgaben
+                // stehen, statt das Journal alle 5 s vollzuschreiben.
+                if (request.get_status() !== 200)
+                    return;
+                this._applyChargeGuard(JSON.parse(imports.byteArray.toString(bytes.get_data())));
+            } catch (e) {
+                logError(e);
+            }
+        });
     }
 
     _setButtonEnabled(button, enabled) {
@@ -561,6 +785,7 @@ function pollApi(ebs) {
     });
 
     ebs.updateSvgIfOpen();
+    ebs.updateChargeGuardIfOpen();
 }
 
 // === Aufräumen alter SVGs ===

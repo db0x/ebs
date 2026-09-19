@@ -74,7 +74,7 @@ Wichtige Details:
 
 ### Fachlicher Schnitt
 
-Der Code ist nach den drei Fachlichkeiten geschnitten, dazu eine geteilte
+Der Code ist nach den Fachlichkeiten geschnitten, dazu eine geteilte
 technische Schicht — denn Sensorwerte *und* Wallbox-Status stehen in derselben
 Tabelle, also teilen sich die Domänen einen Browser-Tab statt jeweils einen
 eigenen zu öffnen:
@@ -83,6 +83,7 @@ eigenen zu öffnen:
 |---------|--------|
 | `sensor` | Sensor-Enum/-Werte, Ableitung des Batterie-Status, `GET /` |
 | `wallbox` | Connector-Status lesen, Laden starten/stoppen, `POST /wallbox/*` |
+| `chargeguard` | Ladeende bei geringem Akkustand: Zustand und 30-s-Timer, `GET`/`POST /wallbox/charge-guard` |
 | `image` | Rendern von `status.svg` aus den aktuellen Werten, `GET /image` |
 | `brainsnail` | geteilte Enpal-Anbindung: headless-Chrome-Session, DOM-Snapshot |
 | `config` | Quell-URL, MVC-Konfiguration, LAN-Beschränkung |
@@ -119,10 +120,44 @@ Der Wallbox-Status kommt aus `Status.Wallbox.Connector.1` (OCPP-Werte wie
 | `GET` | `/image` | Status-SVG (Akkustand + aktuelle Solarleistung), gerendert aus `status.svg` |
 | `POST` | `/wallbox/start` | Ladevorgang starten |
 | `POST` | `/wallbox/stop` | Ladevorgang beenden |
+| `GET` | `/wallbox/charge-guard` | Zustand des Akkuwächters: `enabled` und `thresholdPercent` |
+| `POST` | `/wallbox/charge-guard` | Akkuwächter ein-/ausschalten und Schwelle setzen |
 
 `POST`-Aufrufe sind auf Aufrufer aus privaten Netzen beschränkt
 (`LanOnlyInterceptor`, RFC-1918 + Loopback), weil sie physisch das Verhalten
 des Fahrzeugs ändern. `GET` bleibt offen.
+
+### Akkuwächter
+
+Lädt ein Fahrzeug, zieht es den Hausakku mit leer. Der Akkuwächter beendet
+deshalb den Ladevorgang, sobald der Hausakku unter eine eingestellte Marke
+fällt:
+
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+     -d '{"enabled":true,"thresholdPercent":40}' \
+     http://localhost:8888/wallbox/charge-guard
+```
+
+Ein Timer prüft alle 30 Sekunden, ob die Wallbox `Charging` meldet und wie
+voll der Hausakku ist — beides aus **demselben** Seiten-Snapshot, Status und
+Akkustand beschreiben also immer denselben Moment. Liegt der Akkustand unter
+der Schwelle, wird `stopCharging()` ausgelöst und das mit einer Logzeile
+festgehalten:
+
+```
+🪫 house battery at 37.0 %, below the 40 % threshold - stopping the charge
+```
+
+Danach bleibt der Wächter still, bis die Wallbox wieder etwas anderes als
+`Charging` meldet — sonst würde er auf jeden Tick erneut klicken, während der
+Ladevorgang noch ausläuft.
+
+Erlaubt sind Schwellwerte von **10 bis 90 %**; alles andere quittiert der
+Endpunkt mit `400`. Die Einstellung ist bewusst **nicht persistent**: nach
+einem Neustart des Backends steht sie wieder auf „aus“ und 40 %, damit eine
+vergessene Einstellung nicht Wochen später noch Ladevorgänge abbricht. Das
+Menü der Erweiterung zieht den Zustand deshalb bei jedem Öffnen frisch nach.
 
 ### Konfiguration
 
@@ -235,6 +270,14 @@ Bezug), optional die Erzeugung getrennt nach den beiden PV-Strings (siehe
 Status es zulässt (Start bei `Preparing`,
 `SuspendedEVSE`, `Finishing`; Stopp bei `Charging`) und werden nach dem Klick
 sofort deaktiviert, damit ein Doppelklick die Aktion nicht zweimal auslöst.
+Darunter — ebenfalls nur bei eingeschalteter Wallbox — steht der Schalter
+**„Laden bei geringem Akkustand beenden“** mit einem Schieberegler für die
+Schwelle (10–90 %, Vorgabe 40 %). Der Regler ist nur bedienbar, solange der
+Schalter an ist. Beides liegt nicht in GSettings, sondern im Backend (siehe
+[Akkuwächter](#akkuwächter)): das Menü schickt Änderungen per `POST` dorthin
+und holt sich den Zustand bei jedem Öffnen wieder ab — nach einem Neustart
+des Backends steht der Schalter also wieder auf „aus“.
+
 Bei geöffnetem Menü wird zusätzlich das Status-SVG des Backends geladen und
 angezeigt.
 
@@ -285,8 +328,9 @@ Die Gesamterzeugung (`SOLAR_TOTAL`) bleibt davon unberührt.
 
 ### Wallbox
 
-Wer keine Wallbox betreibt, blendet Statuszeile und Lade-Buttons im Menü sowie
-das Wallbox-Symbol in der Leiste über **„Wallbox anzeigen“** aus:
+Wer keine Wallbox betreibt, blendet Statuszeile, Lade-Buttons und den
+Akkuwächter im Menü sowie das Wallbox-Symbol in der Leiste über
+**„Wallbox anzeigen“** aus:
 
 ```bash
 gsettings set org.gnome.shell.extensions.ebs show-wallbox false

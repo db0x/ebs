@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>de.db0x</groupId>
 	<artifactId>ebs</artifactId>
-	<version>0.5.0</version>
+	<version>0.6.0</version>
 	<name>ebs</name>
 	<description>enpal-brain-snail</description>
 	<url/>
