@@ -1,9 +1,11 @@
 package de.db0x.ebs.brainsnail;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.ElementNotInteractableException;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.support.ui.ExpectedConditions;
@@ -50,13 +52,25 @@ public final class HeadlessChrome {
      * SignalR pushes a fresh render batch on every interaction, which can
      * replace the DOM subtree between locating and clicking an element.
      * Re-locate and retry on staleness instead of caching elements.
+     *
+     * <p>Since the enpal update of 2026-11 the device messages page is far
+     * taller (more device sections), and the lower checkboxes end up covered
+     * by another element at the point WebDriver wants to click. A native
+     * click then fails with "element click intercepted" (an ElementNotInteractableException). We never need a
+     * real mouse event, so fall back to a DOM click, which fires the same
+     * click/change events Blazor listens to.
      */
     public static void clickWithRetry(WebDriver driver, By locator) {
         WebDriverWait wait = new WebDriverWait(driver, DEFAULT_TIMEOUT);
         StaleElementReferenceException lastFailure = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             try {
-                wait.until(ExpectedConditions.elementToBeClickable(locator)).click();
+                WebElement element = wait.until(ExpectedConditions.presenceOfElementLocated(locator));
+                try {
+                    element.click();
+                } catch (ElementNotInteractableException e) {
+                    ((JavascriptExecutor) driver).executeScript("arguments[0].click();", element);
+                }
                 return;
             } catch (StaleElementReferenceException e) {
                 lastFailure = e;

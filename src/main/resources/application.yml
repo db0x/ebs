@@ -4,6 +4,39 @@ spring:
   output:
     ansi:
       enabled: ALWAYS
+  datasource:
+    # The settings made in the menu. Without EBS_DB the file lands in the
+    # working directory - deliberately without a subdirectory, because the
+    # SQLite driver does not create missing folders. In the container EBS_DB
+    # points at /data/ebs.db, bind-mounted from the host.
+    url: jdbc:sqlite:${EBS_DB:ebs.db}
+    hikari:
+      # SQLite only ever has one writer; with a single connection SQLITE_BUSY
+      # cannot happen in the first place. We read and write only at startup
+      # and when something is changed in the menu anyway.
+      maximum-pool-size: 1
+  jpa:
+    # Hibernate has no SQLite dialect of its own; this one comes from
+    # hibernate-community-dialects.
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+    hibernate:
+      # The schema belongs to Flyway. Hibernate only checks that the entities
+      # match it - it never touches the tables, which is just as well: SQLite
+      # can barely ALTER TABLE.
+      ddl-auto: validate
+    # Otherwise the EntityManager - and with a pool of one, the only
+    # connection - would be held for the whole request. GET / scrapes the
+    # monitoring page and can take seconds; nothing else would get a
+    # connection in the meantime.
+    open-in-view: false
+  flyway:
+    # A database from before Flyway carries the setting table but no history
+    # of its own. Without this Flyway refuses to touch a non-empty schema;
+    # with it such a file is baselined at V1 - the table is already there, so
+    # V1 is skipped and only later migrations run. A fresh file is empty, so
+    # it gets migrated from V1 as usual.
+    baseline-on-migrate: true
+    baseline-version: 1
 server:
   port: 8888
 logging:

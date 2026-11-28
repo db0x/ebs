@@ -48,8 +48,9 @@ fi
 # Docker Engine nicht ersetzen: es liest dabei image_config['ContainerConfig'],
 # das die Engine seit API 1.44 nicht mehr liefert, und stirbt mit
 # "KeyError: 'ContainerConfig'". Also raeumen wir den alten Container selbst
-# weg - dann legt Compose einen neuen an, statt zu ersetzen. Unkritisch, weil
-# die docker-compose.yml keine Volumes deklariert.
+# weg - dann legt Compose einen neuen an, statt zu ersetzen. Die
+# Einstellungs-Datenbank ueberlebt das: sie liegt per Bind Mount in ./data auf
+# dem Host, und "docker rm -f" fasst weder Bind Mounts noch Volumes an.
 #
 # Gesucht wird ueber "compose ps -q", nicht ueber den Namen: v1 benennt den
 # alten Container beim Ersetzen zuerst in "<kurze-id>_ebs" um und laesst ihn

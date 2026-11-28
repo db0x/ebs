@@ -3,13 +3,44 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
 ### IntelliJ IDEA ###
 .idea
 *.iws
 *.iml
 *.ipr
 
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
 ### VS Code ###
 .vscode/
 
+### Claude ###
+.mcp.json
+.claude
+/
+
+### ebs ###
 .env
+
+# Einstellungs-Datenbank: im Container per Bind Mount unter data/, bei einem
+# lokalen Start ohne Container im Arbeitsverzeichnis.
+/data/
+ebs.db
+ebs.db-journal

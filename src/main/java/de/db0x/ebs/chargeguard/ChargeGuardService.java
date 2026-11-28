@@ -3,11 +3,15 @@ package de.db0x.ebs.chargeguard;
 import de.db0x.ebs.sensor.Sensor;
 import de.db0x.ebs.sensor.SensorService;
 import de.db0x.ebs.sensor.SensorValue;
+import de.db0x.ebs.store.SettingsStore;
 import de.db0x.ebs.wallbox.WallboxService;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+
+import java.util.Map;
 
 /**
  * Stops a running charge once the house battery has fallen below a chosen
@@ -30,8 +34,12 @@ public class ChargeGuardService {
     private static final String STATUS_CHARGING = "Charging";
     private static final long CHECK_INTERVAL_MILLIS = 30_000;
 
+    private static final String KEY_ENABLED = "chargeguard.enabled";
+    private static final String KEY_THRESHOLD = "chargeguard.threshold-percent";
+
     private final SensorService sensorService;
     private final WallboxService wallboxService;
+    private final SettingsStore store;
 
     private ChargeGuardSettings settings = new ChargeGuardSettings(false, DEFAULT_THRESHOLD_PERCENT);
 
@@ -41,6 +49,42 @@ public class ChargeGuardService {
      * tick while the wallbox is still winding the charge down.
      */
     private boolean stopIssued;
+
+    /**
+     * Brings back whatever was set last. The line is deliberately INFO and
+     * written on every start: an armed guard should be visible in the log
+     * after a restart, not only in the menu.
+     */
+    @PostConstruct
+    synchronized void restore() {
+        settings = new ChargeGuardSettings(
+                Boolean.parseBoolean(store.read(KEY_ENABLED).orElse("false")),
+                storedThreshold());
+        log.info("🪫 charge guard restored: {} (threshold {} %)",
+                settings.enabled() ? "armed" : "disarmed", settings.thresholdPercent());
+    }
+
+    /**
+     * The file can be edited by hand, so it is not trusted: anything
+     * unusable falls back to the default instead of preventing the start.
+     */
+    private int storedThreshold() {
+        String stored = store.read(KEY_THRESHOLD).orElse(null);
+        if (stored == null) {
+            return DEFAULT_THRESHOLD_PERCENT;
+        }
+        try {
+            int threshold = Integer.parseInt(stored.trim());
+            if (threshold < MIN_THRESHOLD_PERCENT || threshold > MAX_THRESHOLD_PERCENT) {
+                throw new IllegalArgumentException("outside the allowed range");
+            }
+            return threshold;
+        } catch (RuntimeException e) {
+            log.warn("🪫 stored threshold '{}' unusable ({}) - falling back to {} %",
+                    stored, e.getMessage(), DEFAULT_THRESHOLD_PERCENT);
+            return DEFAULT_THRESHOLD_PERCENT;
+        }
+    }
 
     public synchronized ChargeGuardSettings settings() {
         return settings;
@@ -58,6 +102,11 @@ public class ChargeGuardService {
         }
         settings = requested;
         stopIssued = false;
+        // The setting takes effect first, then it is stored: if persisting
+        // fails the guard still works - just only until the next restart.
+        store.write(Map.of(
+                KEY_ENABLED, String.valueOf(requested.enabled()),
+                KEY_THRESHOLD, String.valueOf(threshold)));
         log.info("🪫 charge guard {} (threshold {} %)", requested.enabled() ? "armed" : "disarmed", threshold);
         return settings;
     }

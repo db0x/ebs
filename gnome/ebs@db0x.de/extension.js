@@ -22,8 +22,9 @@ const CHARGE_GUARD_MIN_PERCENT = 10;
 const CHARGE_GUARD_MAX_PERCENT = 90;
 const CHARGE_GUARD_DEFAULT_PERCENT = 40;
 
-// Beim Ziehen feuert der Slider laufend; erst kurz nach der letzten Änderung
-// geht ein einzelnes POST ans Backend.
+// Mausrad und Pfeiltasten ändern den Regler ohne Ziehen, feuern dabei aber
+// in schneller Folge. Für sie wird kurz gesammelt und erst danach gesendet;
+// beim Ziehen mit der Maus übernimmt das drag-end (siehe unten).
 const CHARGE_GUARD_PUSH_DELAY_MS = 400;
 
 let session = new Soup.Session();
@@ -197,6 +198,7 @@ export default class Ebs extends Extension {
         this._chargeGuardPercent = CHARGE_GUARD_DEFAULT_PERCENT;
         this._chargeGuardPending = false;   // eigene Änderung noch nicht bestätigt
         this._chargeGuardApplying = false;  // Backend-Zustand wird gerade gesetzt
+        this._chargeGuardDragging = false;  // Regler wird gerade gezogen
         this._chargeGuardPushId = null;
 
         this._initIcons();
@@ -209,6 +211,11 @@ export default class Ebs extends Extension {
 
         this._indicator.menu.connect('open-state-changed', (_, isOpen) => {
             this._menuStatus = isOpen;
+            // Schließt das Menü mitten im Ziehen, kommt kein drag-end mehr -
+            // ohne das hier bliebe das Flag stehen und der Regler würde sich
+            // nie wieder mit dem Backend abgleichen.
+            if (!isOpen)
+                this._chargeGuardDragging = false;
             pollApi(this);
         });
 
@@ -481,14 +488,31 @@ export default class Ebs extends Extension {
         this.menuItemChargeGuard.connect('toggled', (_item, state) => {
             this._chargeGuardEnabled = state;
             this._applyChargeGuardSensitivity();
-            this._scheduleChargeGuardPush();
+            this._pushChargeGuardNow();
         });
 
-        this.menuItemChargeGuardLevel.slider.connect('notify::value', () => {
-            this._chargeGuardPercent = percentFromSliderValue(this.menuItemChargeGuardLevel.slider.value);
+        // Der Slider feuert notify::value bei jeder Mausbewegung. Während
+        // eines Ziehens wird deshalb nur das Label nachgezogen und erst beim
+        // Loslassen gesendet - sonst ginge Prozent für Prozent ein POST
+        // heraus. Rad und Pfeiltasten lösen kein drag-end aus (so steht es
+        // in der slider.js der Shell), für die bleibt es beim Sammeln.
+        const slider = this.menuItemChargeGuardLevel.slider;
+
+        slider.connect('drag-begin', () => {
+            this._chargeGuardDragging = true;
+        });
+
+        slider.connect('drag-end', () => {
+            this._chargeGuardDragging = false;
+            this._pushChargeGuardNow();
+        });
+
+        slider.connect('notify::value', () => {
+            this._chargeGuardPercent = percentFromSliderValue(slider.value);
             this._updateChargeGuardLabel();
-            if (!this._chargeGuardApplying)
-                this._scheduleChargeGuardPush();
+            if (this._chargeGuardApplying || this._chargeGuardDragging)
+                return;
+            this._scheduleChargeGuardPush();
         });
 
         this._updateChargeGuardLabel();
@@ -509,12 +533,23 @@ export default class Ebs extends Extension {
     }
 
     /**
+     * Solange der Nutzer selbst am Regler ist oder eine eigene Änderung noch
+     * nicht bestätigt wurde, darf keine Antwort des Backends dazwischenfunken
+     * und den Regler unter dem Finger zurückspringen lassen.
+     */
+    _chargeGuardBusy() {
+        return this._chargeGuardDragging ||
+               this._chargeGuardPending ||
+               this._chargeGuardPushId !== null;
+    }
+
+    /**
      * Übernimmt den vom Backend gemeldeten Zustand - außer es liegt gerade
-     * eine eigene, noch nicht bestätigte Änderung an, die sonst von einer
-     * älteren Antwort wieder überschrieben würde.
+     * eine eigene Änderung an, die sonst von einer älteren Antwort wieder
+     * überschrieben würde.
      */
     _applyChargeGuard(json) {
-        if (this._chargeGuardPending || this._chargeGuardPushId)
+        if (this._chargeGuardBusy())
             return;
 
         this._chargeGuardEnabled = !!json.enabled;
@@ -532,8 +567,22 @@ export default class Ebs extends Extension {
         this._applyChargeGuardSensitivity();
     }
 
-    // Beim Ziehen des Sliders sammelt der Timer die vielen Zwischenwerte ein
-    // und schickt nur den letzten.
+    /**
+     * Schickt ohne Umweg über den Sammel-Timer - für die Ereignisse, die für
+     * sich schon eine abgeschlossene Änderung sind: das Loslassen des
+     * Reglers und das Umlegen des Schalters.
+     */
+    _pushChargeGuardNow() {
+        if (this._chargeGuardPushId) {
+            GLib.Source.remove(this._chargeGuardPushId);
+            this._chargeGuardPushId = null;
+        }
+        this._chargeGuardPending = true;
+        this._pushChargeGuard();
+    }
+
+    // Sammelt die vielen Zwischenwerte von Rad und Pfeiltasten ein und
+    // schickt nur den letzten.
     _scheduleChargeGuardPush() {
         this._chargeGuardPending = true;
         if (this._chargeGuardPushId)
@@ -580,7 +629,7 @@ export default class Ebs extends Extension {
      */
     updateChargeGuardIfOpen() {
         if (!this._menuStatus || !this._showWallbox) return;
-        if (this._chargeGuardPending || this._chargeGuardPushId) return;
+        if (this._chargeGuardBusy()) return;
 
         const url = this._endpoint('wallbox/charge-guard');
         if (!url) return;

@@ -31,12 +31,22 @@ services:
       # Host-Port frei waehlbar (der Server veroeffentlicht z.B. auf 9999),
       # im Container bleibt es immer 8888.
       - "${EBS_PORT:-8888}:8888"
+    volumes:
+      # Die im Menue gesetzten Einstellungen (SQLite). Bind Mount statt
+      # Named Volume, damit die Datei auf dem Server sichtbar neben .env und
+      # deploy.sh liegt - mit sqlite3 lesbar und von jedem Backup erfasst,
+      # das dieses Verzeichnis mitnimmt. Docker legt ./data an, falls es
+      # fehlt; die Datei gehoert dann root, weil der Container als root
+      # laeuft.
+      - ./data:/data
     environment:
       # Basis-URL der Enpal-Monitoring-Seite im LAN. Spring bindet EBS_SOURCE
       # auf ebs.source und ueberschreibt damit den Wert aus application.yml.
       # Nur der Host, ohne Pfad - /deviceMessages und /wallbox haengt das
       # Backend selbst an.
       EBS_SOURCE: ${EBS_SOURCE:?EBS_SOURCE ist nicht gesetzt - .env anlegen (siehe .env.example)}
+      # Pfad der Einstellungs-Datenbank im Container - liegt im Volume oben.
+      EBS_DB: /data/ebs.db
     healthcheck:
       # Macht "docker compose up --wait" aussagekraeftig: der Deploy gilt erst
       # als erfolgreich, wenn das Backend wirklich antwortet. Ist die

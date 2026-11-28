@@ -74,10 +74,11 @@ Wichtige Details:
 
 ### Fachlicher Schnitt
 
-Der Code ist nach den Fachlichkeiten geschnitten, dazu eine geteilte
-technische Schicht — denn Sensorwerte *und* Wallbox-Status stehen in derselben
-Tabelle, also teilen sich die Domänen einen Browser-Tab statt jeweils einen
-eigenen zu öffnen:
+Der Code ist nach den Fachlichkeiten geschnitten, dazu zwei geteilte
+technische Schichten — denn Sensorwerte *und* Wallbox-Status stehen in
+derselben Tabelle, also teilen sich die Domänen einen Browser-Tab statt
+jeweils einen eigenen zu öffnen, und ihre Einstellungen liegen in derselben
+Datei:
 
 | Package | Inhalt |
 |---------|--------|
@@ -86,6 +87,7 @@ eigenen zu öffnen:
 | `chargeguard` | Ladeende bei geringem Akkustand: Zustand und 30-s-Timer, `GET`/`POST /wallbox/charge-guard` |
 | `image` | Rendern von `status.svg` aus den aktuellen Werten, `GET /image` |
 | `brainsnail` | geteilte Enpal-Anbindung: headless-Chrome-Session, DOM-Snapshot |
+| `store` | geteilte Persistenz: SQLite-Datei, Spring Data JPA, Schema per Flyway |
 | `config` | Quell-URL, MVC-Konfiguration, LAN-Beschränkung |
 
 `brainsnail.BrainSnailPage` gibt einen Snapshot für ~1 s unverändert heraus,
@@ -154,10 +156,96 @@ Danach bleibt der Wächter still, bis die Wallbox wieder etwas anderes als
 Ladevorgang noch ausläuft.
 
 Erlaubt sind Schwellwerte von **10 bis 90 %**; alles andere quittiert der
-Endpunkt mit `400`. Die Einstellung ist bewusst **nicht persistent**: nach
-einem Neustart des Backends steht sie wieder auf „aus“ und 40 %, damit eine
-vergessene Einstellung nicht Wochen später noch Ladevorgänge abbricht. Das
-Menü der Erweiterung zieht den Zustand deshalb bei jedem Öffnen frisch nach.
+Endpunkt mit `400`. Die Einstellung überlebt einen Neustart (siehe
+[Einstellungen](#einstellungen)); beim Start steht sie deshalb im Log:
+
+```
+🪫 charge guard restored: armed (threshold 40 %)
+```
+
+Diese Zeile ist Absicht. Ein scharfer Wächter beendet Ladevorgänge, ohne dass
+jemand davor sitzt — nach jedem Neustart soll im Log stehen, dass er es tut,
+nicht nur im Menü.
+
+### Einstellungen
+
+Was im Menü der Erweiterung gesetzt wird, gehört nicht in die
+`application.yml` — es ändert sich im Betrieb und soll einen Neustart
+überleben. Dafür liegt eine **SQLite-Datei** neben dem Container:
+
+```
+sqlite> select * from setting;
+chargeguard.enabled           | true | 2026-09-19T15:56:49+02:00
+chargeguard.threshold-percent | 30   | 2026-09-19T15:56:49+02:00
+```
+
+Bewusst Key-Value in einer einzigen Tabelle: jeder weitere Schalter im Menü
+ist dann ein neuer Key statt einer Schemaänderung. Typen und Wertebereiche
+prüft die jeweilige Domäne, die Datei kennt nur Text. Kämen einmal echte
+Fachdaten dazu (etwa ein Verlauf der Tageswerte), bekämen die eine eigene,
+typisierte Tabelle — diese hier ist ausdrücklich nur für Einstellungen.
+
+Geschrieben wird nur beim Umstellen im Menü, und dann alle Werte einer
+Einstellung in einer Transaktion.
+
+Der Zugriff läuft über **Spring Data JPA** (`store.SettingRepository`). Weil
+der Schlüssel vergeben und nicht generiert wird, macht `save()` daraus von
+selbst ein Upsert — vorhandene Zeile aktualisieren, neue einfügen. Davor
+liegt `store.SettingsStore`; die Domänen sehen weder Repository noch Tabelle,
+sondern nur Key und Wert.
+
+Zwei Einstellungen dazu in der `application.yml` sind Absicht:
+
+* **`ddl-auto: validate`** — das Schema gehört Flyway, Hibernate prüft nur,
+  dass die Entität dazu passt. Hibernate soll hier nichts anlegen oder
+  ändern: SQLite kann kaum `ALTER TABLE`, und genau das ist die schwächste
+  Stelle des Community-Dialekts.
+* **`open-in-view: false`** — sonst hinge der EntityManager samt der einen
+  Verbindung am gesamten Request. `GET /` liest die Monitoring-Seite aus und
+  braucht dafür durchaus Sekunden; in der Zeit käme nichts anderes mehr an
+  die Datenbank.
+
+#### Schema und Migrationen
+
+Das Schema verwaltet **Flyway**, nicht Hibernate — die Unterstützung für
+SQLite steckt direkt in `flyway-core`, ein Zusatzmodul braucht es dafür
+nicht. Eine neue Tabelle oder Spalte ist damit eine neue Datei unter
+`src/main/resources/db/migration/`:
+
+```
+V1__settings.sql          # die Tabelle oben
+V2__…                     # was als Nächstes kommt
+```
+
+Eine Datenbank aus der Zeit davor trägt die `setting`-Tabelle, aber keine
+Flyway-Historie. Flyway würde ein nicht-leeres Schema sonst gar nicht erst
+anfassen; `baseline-on-migrate` in der `application.yml` sorgt dafür, dass so
+eine Datei stattdessen auf V1 gesetzt wird — die Tabelle ist ja schon da, V1
+wird übersprungen, und erst V2 aufwärts läuft wirklich. Eine frische Datei
+ist leer und wird regulär ab V1 migriert. Beides passiert von selbst, auf dem
+Server ist nichts von Hand zu tun.
+
+`store.SettingsStore` **verschluckt jeden Datenbankfehler** und meldet ihn
+nur im Log. Eine kaputte, fehlende oder schreibgeschützte Datei kostet die
+Persistenz, nicht den Betrieb: das Backend startet mit den Vorgaben, und eine
+Einstellung, die sich nicht schreiben lässt, gilt trotzdem — nur eben bis zum
+nächsten Neustart. Aus demselben Grund wird der Datei nicht geglaubt: ein von
+Hand verdrehter Wert fällt mit einer Warnung auf die Vorgabe zurück, statt
+den Start zu verhindern.
+
+Im Container liegt die Datei unter `/data/ebs.db`, das per Bind Mount aus
+`./data` neben der `docker-compose.yml` kommt — damit übersteht sie den
+Container-Tausch beim Deploy und landet in jedem Backup, das dieses
+Verzeichnis mitnimmt. Ansehen lässt sie sich direkt:
+
+```bash
+sqlite3 data/ebs.db 'select * from setting;'      # ggf. mit sudo
+```
+
+Das `sudo` liegt daran, dass der Container als root läuft — die Datei gehört
+auf dem Host deshalb root. Ohne Container (`mvn spring-boot:run`) landet sie
+als `ebs.db` im Arbeitsverzeichnis; der SQLite-Treiber legt fehlende
+Verzeichnisse nicht an, deshalb bewusst ohne Unterordner.
 
 ### Konfiguration
 
@@ -173,6 +261,9 @@ ebs:
 Überschreibbar per `--ebs.source=…` bzw. `EBS_SOURCE`. Konfiguriert wird nur
 die Basis-URL; die Pfade `/deviceMessages` und `/wallbox` hängt die jeweilige
 Domäne selbst an.
+
+Daneben steht `EBS_DB` für den Pfad der Einstellungs-Datenbank (Vorgabe
+`ebs.db` im Arbeitsverzeichnis, im Container `/data/ebs.db`).
 
 ### Bauen und starten
 
@@ -208,6 +299,10 @@ und ein passender ChromeDriver auf dem Rechner vorhanden sein.
 cp .env.example .env      # EBS_SOURCE und EBS_PORT anpassen
 ```
 
+Optional lässt sich dort auch `EBS_DB` setzen; die Vorgabe `/data/ebs.db`
+passt zum Bind Mount in der `docker-compose.yml` und muss nur mit, wenn das
+Volume woanders eingehängt wird.
+
 `EBS_SOURCE` ist Pflicht — fehlt sie, bricht Compose mit einer Meldung ab,
 statt den Container mit falscher Adresse zu starten. Variablen aus der
 aufrufenden Shell haben Vorrang vor der `.env`. Die `.env` selbst ist
@@ -221,6 +316,7 @@ Auf dem Server liegen in einem Verzeichnis:
 |-------|----------|
 | `Dockerfile`, `docker-compose.yml`, `deploy.sh` | aus dem Repository, bei jeder Änderung mit ausrollen |
 | `.env` | einmalig auf dem Server angelegt, siehe oben |
+| `data/` | Einstellungs-Datenbank, legt Docker beim ersten Start selbst an — **nicht mit ausrollen, nicht löschen** |
 | `target/ebs-<version>.jar` | Ergebnis des Maven-Builds |
 
 Liefert die Pipeline das Jar an anderer Stelle ab, muss der `cp`-Schritt nicht
@@ -275,8 +371,13 @@ Darunter — ebenfalls nur bei eingeschalteter Wallbox — steht der Schalter
 Schwelle (10–90 %, Vorgabe 40 %). Der Regler ist nur bedienbar, solange der
 Schalter an ist. Beides liegt nicht in GSettings, sondern im Backend (siehe
 [Akkuwächter](#akkuwächter)): das Menü schickt Änderungen per `POST` dorthin
-und holt sich den Zustand bei jedem Öffnen wieder ab — nach einem Neustart
-des Backends steht der Schalter also wieder auf „aus“.
+und holt sich den Zustand bei jedem Öffnen wieder ab — maßgeblich ist damit
+immer das Backend, auch wenn dort jemand anders etwas umgestellt hat.
+
+Gesendet wird beim **Loslassen** des Reglers (`drag-end`), nicht bei jedem
+Prozent unterwegs; Mausrad und Pfeiltasten lösen kein `drag-end` aus, für
+die wird kurz gesammelt. Solange gezogen wird, überschreibt auch keine
+Antwort des Backends die Position unter dem Finger.
 
 Bei geöffnetem Menü wird zusätzlich das Status-SVG des Backends geladen und
 angezeigt.

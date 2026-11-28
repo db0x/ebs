@@ -80,7 +80,7 @@ public class BrainSnailPage {
         try {
             return Jsoup.parse(ensureDriver().getPageSource());
         } catch (Exception e) {
-            log.warn(String.format("🚧 no data from enpal.one at %s.", deviceMessagesUrl()));
+            log.warn(String.format("🚧 no data from enpal.one at %s: %s", deviceMessagesUrl(), e.getMessage()), e);
             resetDriver();
             return Jsoup.parse("");
         }
@@ -114,8 +114,8 @@ public class BrainSnailPage {
         try {
             newDriver.get(deviceMessagesUrl());
             for (String device : DEVICES_TO_UNLOCK) {
-                HeadlessChrome.clickWithRetry(newDriver, By.id("showUnsupported_" + device));
-                HeadlessChrome.clickWithRetry(newDriver, By.id("showInternal_" + device));
+                unlock(newDriver, "showUnsupported_" + device);
+                unlock(newDriver, "showInternal_" + device);
             }
             new WebDriverWait(newDriver, HeadlessChrome.DEFAULT_TIMEOUT)
                     .until(ExpectedConditions.presenceOfElementLocated(By.xpath("//td[text()='" + LIVE_MARKER_KEY + "']")));
@@ -125,6 +125,20 @@ public class BrainSnailPage {
             throw e;
         }
         return newDriver;
+    }
+
+    /**
+     * Best effort: every value we read is also shown without the extra
+     * filters, so a filter that cannot be toggled (renamed, moved, covered
+     * after a firmware update) must not throw the whole session away - the
+     * wait for {@link #LIVE_MARKER_KEY} decides whether the page is usable.
+     */
+    private void unlock(WebDriver driver, String checkboxId) {
+        try {
+            HeadlessChrome.clickWithRetry(driver, By.id(checkboxId));
+        } catch (Exception e) {
+            log.warn("🔒 could not toggle filter {}: {}", checkboxId, e.getMessage());
+        }
     }
 
     @PreDestroy
